@@ -9,7 +9,7 @@ if [ -z "${TERMINAL_TEST_BUS:-}" ]; then TERMINAL_TEST_BUS=1 exec dbus-run-sessi
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config DISPLAY=${DISP:-:93} NO_AT_BRIDGE=1 PATH=$PREFIX/bin:$PATH
-export LUMEN_TEST=1 SHELL=/bin/sh
+export LUMEN_TEST=1 SHELL=/bin/sh LANGUAGE=en FIRST_ONLY=first
 mkdir -p "$HOME" "$WORK/dir with space"
 n=0 fails=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else fails=$((fails + 1)); echo "not ok $n - $2"; fi; }
@@ -40,6 +40,11 @@ M=$(convert "$WORK/shot.png" -crop 100x40+300+300 -format %c histogram:info: 2>/
 xdotool windowactivate --sync "$W" 2>/dev/null; xdotool key ctrl+shift+n
 until_ eval '[ "$(wins)" = 3 ]'; ok $? "Ctrl+Shift+N opens a window"
 lumen-terminal --bogus 2>"$WORK/bogus"; [ $? = 2 ] && grep -q 'unknown option\|opción desconocida' "$WORK/bogus"; ok $? "an unknown option is refused"
+# a new window has the environment of whoever asks for it, not of the one that started the program
+FOO=mine env -u FIRST_ONLY lumen-terminal -e sh -c 'printf "%s %s" "$FOO" "${FIRST_ONLY-unset}" >"$1"' sh "$WORK/env" 2>>"$WORK/err"
+until_ test -s "$WORK/env"; [ "$(cat "$WORK/env")" = "mine unset" ]; ok $? "a new window has its caller's environment"
+sleep 1
+
 ! grep -E 'Traceback|Error|CRITICAL' "$WORK/err"; ok $? "with nothing to complain about"
 echo "1..$n"
 [ "$fails" = 0 ]
