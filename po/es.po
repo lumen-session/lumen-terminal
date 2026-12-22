@@ -40,3 +40,15 @@ msgstr "Ventana nueva"
 
 msgid "lumen-terminal: unknown option %s"
 msgstr "lumen-terminal: opción desconocida %s"
+
+msgid "Close this terminal?"
+msgstr "¿Cerrar esta terminal?"
+
+msgid "Programs are still running in it, and closing it ends them."
+msgstr "Todavía hay programas en ejecución; al cerrarla terminan."
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "_Close"
+msgstr "_Cerrar"

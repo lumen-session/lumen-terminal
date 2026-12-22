@@ -45,6 +45,28 @@ FOO=mine env -u FIRST_ONLY lumen-terminal -e sh -c 'printf "%s %s" "$FOO" "${FIR
 until_ test -s "$WORK/env"; [ "$(cat "$WORK/env")" = "mine unset" ]; ok $? "a new window has its caller's environment"
 sleep 1
 
+# closing: an idle shell goes at once; anything still running is asked about first
+named() { xdotool search --onlyvisible --name "^$1\$" 2>/dev/null | head -1; }
+open_() { N=$(wins); lumen-terminal --title "$@" 2>>"$WORK/err" & until_ eval '[ "$(wins)" = $((N + 1)) ]'; sleep 1
+          xdotool windowfocus --sync "$(named "$1")"; }
+close_() { xdotool key ctrl+shift+w; sleep 1.5; }
+open_ Idle; close_
+[ "$(wins)" = "$N" ]; ok $? "an idle shell closes without asking"
+open_ Busy; xdotool type --delay 30 'sleep 60'; xdotool key Return; sleep 0.8; close_
+[ -n "$(named Busy)" ] && [ "$(wins)" = $((N + 2)) ]; ok $? "a running job: closing asks first"
+xdotool key Return; sleep 0.8
+[ -n "$(named Busy)" ] && [ "$(wins)" = $((N + 1)) ]; ok $? "Enter keeps it"
+xdotool windowfocus --sync "$(named Busy)"; close_; xdotool key alt+c; sleep 1
+[ "$(wins)" = "$N" ]; ok $? "choosing to close closes it"
+open_ Back; xdotool type --delay 30 'sleep 61 &'; xdotool key Return; sleep 0.8; close_
+[ "$(wins)" = $((N + 2)) ]; ok $? "a background job: closing asks too"
+xdotool key alt+c; sleep 1
+open_ Cmd -e sleep 62; close_
+[ "$(wins)" = $((N + 2)) ]; ok $? "a command still running: closing asks"
+xdotool key alt+c; sleep 1
+open_ Done --hold -e true; close_
+[ "$(wins)" = "$N" ]; ok $? "a command that ended: no question"
+
 ! grep -E 'Traceback|Error|CRITICAL' "$WORK/err"; ok $? "with nothing to complain about"
 echo "1..$n"
 [ "$fails" = 0 ]
