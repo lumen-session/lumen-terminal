@@ -37,10 +37,12 @@ def rgba(text, alpha=1.0):
 
 
 class Window(Gtk.ApplicationWindow):
-    def __init__(self, app, argv=None, cwd=None, title=None, hold=False):
+    def __init__(self, app, argv=None, cwd=None, title=None, hold=False, env=None):
         super().__init__(application=app, title=title or _("Terminal"), icon_name="utilities-terminal")
         self.set_role("lumen-terminal")
         self.hold, self.fixed_title = hold, bool(title)
+        self.env = dict(os.environ) if env is None else env     # of whoever asked for the window
+        self.command, self.pid, self.asking = bool(argv), None, None
         self.set_default_size(900, 560)
         visual = self.get_screen().get_rgba_visual()
         translucent = visual is not None and self.get_screen().is_composited()
@@ -65,6 +67,7 @@ class Window(Gtk.ApplicationWindow):
         self.term.connect("button-press-event", self._pressed)
         self.term.connect("child-exited", self._exited)
         self.term.connect("window-title-changed", self._titled)
+        self.connect("delete-event", self._delete)
         self.add(self.term)
         self._actions()
         self.show_all()
@@ -79,21 +82,67 @@ class Window(Gtk.ApplicationWindow):
         self.term.set_font(desc)
 
     def _spawn(self, argv, cwd):
-        shell = os.environ.get("SHELL") or "/bin/sh"
+        shell = self.env.get("SHELL") or "/bin/sh"
         self.argv = argv or [shell]
-        env = [k + "=" + v for k, v in os.environ.items() if k not in ("TERM", "COLORTERM")]
+        env = [k + "=" + v for k, v in self.env.items() if k not in ("TERM", "COLORTERM")]
         env += ["TERM=xterm-256color", "COLORTERM=truecolor"]
         self.term.spawn_async(Vte.PtyFlags.DEFAULT, cwd if cwd and os.path.isdir(cwd) else GLib.get_home_dir(),
-                              self.argv, env, GLib.SpawnFlags.SEARCH_PATH, None, None, -1, None, self._started)
+                              self.argv, env,
+                              # nothing of the program's own environment: only the caller's
+                              GLib.SpawnFlags(GLib.SpawnFlags.SEARCH_PATH | Vte.SPAWN_NO_PARENT_ENVV),
+                              None, None, -1, None, self._started)
 
     def _started(self, term, pid, error):
         if error is not None:
             self.term.feed(("lumen-terminal: %s\r\n" % error.message).encode())
             self.hold = True
+        else:
+            self.pid = pid
 
     def _exited(self, term, status):
+        self.pid = None
         if not self.hold:
-            self.close()
+            self.destroy()
+
+    def _busy(self):
+        """Something would be ended by closing: a command still running, or a job of the shell's, front or back."""
+        if self.pid is None:
+            return False
+        if self.command:
+            return True
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit() or int(entry) == self.pid:
+                continue
+            try:
+                with open("/proc/%s/stat" % entry, "rb") as f:
+                    state, _ppid, _group, session = f.read().rpartition(b")")[2].split()[:4]
+            except (OSError, ValueError):
+                continue
+            if int(session) == self.pid and state != b"Z":
+                return True
+        return False
+
+    def _delete(self, window, event):
+        """Closing with something still running asks first."""
+        if not self._busy():
+            return False
+        if self.asking is None:
+            self.asking = d = Gtk.MessageDialog(
+                transient_for=self, modal=True, destroy_with_parent=True, message_type=Gtk.MessageType.QUESTION,
+                text=_("Close this terminal?"),
+                secondary_text=_("Programs are still running in it, and closing it ends them."))
+            d.add_button(_("Cancel"), Gtk.ResponseType.CANCEL)
+            d.add_button(_("_Close"), Gtk.ResponseType.ACCEPT).set_use_underline(True)
+            d.set_default_response(Gtk.ResponseType.CANCEL)
+            d.connect("response", self._answered)
+        self.asking.present()
+        return True
+
+    def _answered(self, dialog, response):
+        dialog.destroy()
+        self.asking = None
+        if response == Gtk.ResponseType.ACCEPT:
+            self.destroy()
 
     def _titled(self, term):
         if not self.fixed_title:
@@ -136,7 +185,7 @@ class Window(Gtk.ApplicationWindow):
         simple("copy", self.term.copy_clipboard)
         simple("paste", self.term.paste_clipboard)
         simple("select-all", self.term.select_all)
-        simple("new", lambda: self.get_application().new_window(cwd=self._cwd()))
+        simple("new", lambda: self.get_application().new_window(cwd=self._cwd(), env=self.env))
         simple("close", self.close)
         simple("zoom-in", lambda: self._zoom(1.1))
         simple("zoom-out", lambda: self._zoom(1 / 1.1))
@@ -153,7 +202,8 @@ class Window(Gtk.ApplicationWindow):
 
 class Terminal(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="org.lumen.Terminal", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        super().__init__(application_id="org.lumen.Terminal", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE |
+                         Gio.ApplicationFlags.SEND_ENVIRONMENT)
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -198,7 +248,9 @@ class Terminal(Gtk.Application):
             ok, command = GLib.shell_parse_argv(command[0])     # xfce4-terminal's -x COMMAND as one string
             if not ok:
                 return 2
-        self.new_window(argv=command or None, cwd=cwd, title=title, hold=hold)
+        environ = line.get_environ()
+        env = dict(v.split("=", 1) for v in environ if "=" in v) if environ else None
+        self.new_window(argv=command or None, cwd=cwd, title=title, hold=hold, env=env)
         return 0
 
 

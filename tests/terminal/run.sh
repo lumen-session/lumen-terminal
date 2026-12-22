@@ -9,7 +9,7 @@ if [ -z "${TERMINAL_TEST_BUS:-}" ]; then TERMINAL_TEST_BUS=1 exec dbus-run-sessi
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config DISPLAY=${DISP:-:93} NO_AT_BRIDGE=1 PATH=$PREFIX/bin:$PATH
-export LUMEN_TEST=1 SHELL=/bin/sh
+export LUMEN_TEST=1 SHELL=/bin/sh LANGUAGE=en FIRST_ONLY=first
 mkdir -p "$HOME" "$WORK/dir with space"
 n=0 fails=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else fails=$((fails + 1)); echo "not ok $n - $2"; fi; }
@@ -40,6 +40,33 @@ M=$(convert "$WORK/shot.png" -crop 100x40+300+300 -format %c histogram:info: 2>/
 xdotool windowactivate --sync "$W" 2>/dev/null; xdotool key ctrl+shift+n
 until_ eval '[ "$(wins)" = 3 ]'; ok $? "Ctrl+Shift+N opens a window"
 lumen-terminal --bogus 2>"$WORK/bogus"; [ $? = 2 ] && grep -q 'unknown option\|opción desconocida' "$WORK/bogus"; ok $? "an unknown option is refused"
+# a new window has the environment of whoever asks for it, not of the one that started the program
+FOO=mine env -u FIRST_ONLY lumen-terminal -e sh -c 'printf "%s %s" "$FOO" "${FIRST_ONLY-unset}" >"$1"' sh "$WORK/env" 2>>"$WORK/err"
+until_ test -s "$WORK/env"; [ "$(cat "$WORK/env")" = "mine unset" ]; ok $? "a new window has its caller's environment"
+sleep 1
+
+# closing: an idle shell goes at once; anything still running is asked about first
+named() { xdotool search --onlyvisible --name "^$1\$" 2>/dev/null | head -1; }
+open_() { N=$(wins); lumen-terminal --title "$@" 2>>"$WORK/err" & until_ eval '[ "$(wins)" = $((N + 1)) ]'; sleep 1
+          xdotool windowfocus --sync "$(named "$1")"; }
+close_() { xdotool key ctrl+shift+w; sleep 1.5; }
+open_ Idle; close_
+[ "$(wins)" = "$N" ]; ok $? "an idle shell closes without asking"
+open_ Busy; xdotool type --delay 30 'sleep 60'; xdotool key Return; sleep 0.8; close_
+[ -n "$(named Busy)" ] && [ "$(wins)" = $((N + 2)) ]; ok $? "a running job: closing asks first"
+xdotool key Return; sleep 0.8
+[ -n "$(named Busy)" ] && [ "$(wins)" = $((N + 1)) ]; ok $? "Enter keeps it"
+xdotool windowfocus --sync "$(named Busy)"; close_; xdotool key alt+c; sleep 1
+[ "$(wins)" = "$N" ]; ok $? "choosing to close closes it"
+open_ Back; xdotool type --delay 30 'sleep 61 &'; xdotool key Return; sleep 0.8; close_
+[ "$(wins)" = $((N + 2)) ]; ok $? "a background job: closing asks too"
+xdotool key alt+c; sleep 1
+open_ Cmd -e sleep 62; close_
+[ "$(wins)" = $((N + 2)) ]; ok $? "a command still running: closing asks"
+xdotool key alt+c; sleep 1
+open_ Done --hold -e true; close_
+[ "$(wins)" = "$N" ]; ok $? "a command that ended: no question"
+
 ! grep -E 'Traceback|Error|CRITICAL' "$WORK/err"; ok $? "with nothing to complain about"
 echo "1..$n"
 [ "$fails" = 0 ]
