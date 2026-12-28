@@ -3,7 +3,8 @@
 
 One window for each terminal, in the colours of the theme and the fixed-width font of the settings; every window is
 of the one program, so that a new one opens at once. Ctrl+Shift+C and V copy and paste, Ctrl+Shift+N opens another
-window, Ctrl+plus, minus and 0 change the size of the letters, Ctrl+click opens a link. Needs Python's GObject
+window, Ctrl+plus, minus and 0 change the size of the letters, Ctrl+comma opens the settings, Ctrl+click opens a link.
+Needs Python's GObject
 introspection, GTK 3 and VTE (gir1.2-vte-2.91)."""
 import gettext, os, sys
 
@@ -12,28 +13,19 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Vte", "2.91")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango, Vte
+from gi.repository import Gdk, Gio, GLib, Gtk, Vte
 
-import lumen_store as store
-from lumen_theme import theme
+from lumen_terminal_look import Letters, Look, rgba
+from lumen_theme import theme, watch_glass
 
 _ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
 
-# the sixteen colours: dark ones, then bright ones
-PALETTE = ("#2e3436 #cc0000 #4e9a06 #c4a000 #3465a4 #75507b #06989a #d3d7cf "
-           "#555753 #ef2929 #8ae234 #fce94f #729fcf #ad7fa8 #34e2e2 #eeeeec").split()
 URL = r"(https?|ftp|file)://[^\s<>\"']+[^\s<>\"'.,;:!?)\]}]"
 ACCELS = {"win.copy": ["<Control><Shift>c"], "win.paste": ["<Control><Shift>v"], "win.new": ["<Control><Shift>n"],
           "win.zoom-in": ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
           "win.zoom-out": ["<Control>minus", "<Control>KP_Subtract"], "win.zoom-reset": ["<Control>0"],
-          "win.close": ["<Control><Shift>w"], "win.select-all": ["<Control><Shift>a"]}
-
-
-def rgba(text, alpha=1.0):
-    c = Gdk.RGBA()
-    c.parse(text)
-    c.alpha = alpha
-    return c
+          "win.close": ["<Control><Shift>w"], "win.select-all": ["<Control><Shift>a"],
+          "win.settings": ["<Control>comma"]}
 
 
 class Window(Gtk.ApplicationWindow):
@@ -48,19 +40,19 @@ class Window(Gtk.ApplicationWindow):
         translucent = visual is not None and self.get_screen().is_composited()
         if translucent:
             self.set_visual(visual)
-        self.term = Vte.Terminal()
+            self.set_app_paintable(True)    # or GTK paints a solid background under the text
+        self.look = app.look
+        self.term = Letters(self.look)
         self.colours = app.colours
-        self.term.set_colors(rgba(self.colours["fg"]), rgba(self.colours["bg"], .94 if translucent else 1.0),
-                             [rgba(c) for c in PALETTE])
-        self.term.set_color_cursor(rgba(self.colours["accent"]))
-        self.term.set_color_cursor_foreground(rgba(self.colours["on"]))
+        self.translucent = translucent
+        self.margin = Gtk.CssProvider()
+        self.term.get_style_context().add_provider(self.margin, 900)
+        self.zoom = 1.0
+        self.restyle()
         self.term.set_scrollback_lines(10000)
         self.term.set_audible_bell(False)
         self.term.set_mouse_autohide(True)
-        self.term.set_cursor_blink_mode(Vte.CursorBlinkMode.SYSTEM)
         self.term.set_allow_hyperlink(True)
-        self.zoom = 1.0
-        self._font()
         self.link = Vte.Regex.new_for_match(URL, -1, 0x00000008 | 0x00000400)   # PCRE2_MULTILINE | PCRE2_UTF
         self.tag = self.term.match_add_regex(self.link, 0)
         self.term.match_set_cursor_name(self.tag, "pointer")
@@ -74,12 +66,29 @@ class Window(Gtk.ApplicationWindow):
         self.term.grab_focus()
         self._spawn(argv, cwd)
 
+    def paint(self):
+        """The colours, as see-through as the settings say."""
+        text, ground, cursor, under, palette = self.look.colours(self.colours)
+        ground = rgba(ground, self.look.opacity(self.colours) if self.translucent else 1.0)
+        self.term.set_colors(rgba(text), ground, [rgba(c) for c in palette])
+        self.term.set_color_cursor(rgba(cursor))
+        self.term.set_color_cursor_foreground(rgba(under))
+        self.term.restyle(ground)
+
+    def restyle(self):
+        """All that the terminal's settings say."""
+        look = self.look
+        self.paint()
+        self._font()
+        self.term.set_allow_bold(look["bold"])
+        self.term.set_cell_height_scale(look["line"] / 100)
+        self.term.set_cell_width_scale(look["spacing"] / 100)
+        self.term.set_cursor_shape(getattr(Vte.CursorShape, look["cursor"].upper()))
+        self.term.set_cursor_blink_mode(getattr(Vte.CursorBlinkMode, look["blink"].upper()))
+        self.margin.load_from_data(("vte-terminal { padding: %dpx; }" % look["padding"]).encode())
+
     def _font(self):
-        name = store.get("xsettings", "/Gtk/MonospaceFontName", "") or "Monospace 10"
-        desc = Pango.FontDescription(name)
-        if self.zoom != 1.0:
-            desc.set_size(max(1, int(desc.get_size() * self.zoom)))
-        self.term.set_font(desc)
+        self.term.set_font(self.look.font(self.zoom))
 
     def _spawn(self, argv, cwd):
         shell = self.env.get("SHELL") or "/bin/sh"
@@ -172,6 +181,9 @@ class Window(Gtk.ApplicationWindow):
         other = Gio.Menu()
         other.append(_("New Window"), "win.new")
         menu.append_section(None, other)
+        own = Gio.Menu()
+        own.append(_("Settings…"), "win.settings")
+        menu.append_section(None, own)
         popup = Gtk.Menu.new_from_model(menu)
         popup.attach_to_widget(self, None)
         popup.connect("deactivate", lambda m: GLib.idle_add(m.destroy))
@@ -187,6 +199,7 @@ class Window(Gtk.ApplicationWindow):
         simple("select-all", self.term.select_all)
         simple("new", lambda: self.get_application().new_window(cwd=self._cwd(), env=self.env))
         simple("close", self.close)
+        simple("settings", lambda: self.get_application().settings(self))
         simple("zoom-in", lambda: self._zoom(1.1))
         simple("zoom-out", lambda: self._zoom(1 / 1.1))
         simple("zoom-reset", lambda: self._zoom(None))
@@ -208,8 +221,40 @@ class Terminal(Gtk.Application):
     def do_startup(self):
         Gtk.Application.do_startup(self)
         self.colours = theme()
+        self.look, self.prefs = Look(self._restyle), None
+        self.look.lumen = self.colours["letters"]
+        self.glass = watch_glass(self._see_through)
         for action, keys in ACCELS.items():
             self.set_accels_for_action(action, keys)
+
+    def _see_through(self, now):
+        for key in ("glass", "letters", "shade"):
+            self.colours[key] = now[key]
+        self.look.lumen = now["letters"]
+        for w in self.get_windows():
+            if isinstance(w, Window):
+                w.paint()
+
+    def _restyle(self):
+        for w in self.get_windows():
+            if isinstance(w, Window):
+                w.restyle()
+
+    def settings(self, parent):
+        if self.prefs is None:
+            from lumen_terminal_prefs import Prefs
+            self.prefs = Prefs(self, parent)
+            self.prefs.connect("destroy", self._settled)
+        self.prefs.present()
+
+    def _settled(self, prefs):
+        self.prefs = None
+        self.look.save()
+
+    def do_shutdown(self):
+        if getattr(self, "look", None):     # none in one that only passed its command line on
+            self.look.save()
+        Gtk.Application.do_shutdown(self)
 
     def new_window(self, **kw):
         w = Window(self, **kw)
