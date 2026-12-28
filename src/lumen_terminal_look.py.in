@@ -260,7 +260,7 @@ class Letters(Vte.Terminal):
         return False
 
     def do_draw(self, cr):
-        look = self.drawn = self.look.drawn()
+        self.drawn = self.look.drawn()
         if not self.look.effects():
             self.layers = None
             return Vte.Terminal.do_draw(self, cr)
