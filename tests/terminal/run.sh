@@ -29,8 +29,9 @@ lumen-terminal --hold -e true 2>>"$WORK/err" &
 sleep 2; [ "$(wins)" = 1 ]; ok $? "--hold keeps it after the command ends"
 lumen-terminal --title Hola -e sleep 30 2>>"$WORK/err" &
 until_ eval '[ "$(wins)" = 2 ]'; ok $? "a second call opens another window"
-[ "$(pgrep -fc 'lumen-terminal --hold')" = 0 ] || true
-[ "$(pgrep -f "bin/lumen-terminal" | wc -l)" -le 2 ]; ok $? "of the one program"
+# those on this display: the desktop may have its own
+mine=$(for p in $(pgrep -f bin/lumen-terminal); do tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx "DISPLAY=$DISPLAY" && echo $p; done | wc -l)
+[ "$mine" -ge 1 ] && [ "$mine" -le 2 ]; ok $? "of the one program"
 xdotool search --onlyvisible --name '^Hola$' >/dev/null; ok $? "--title sets its title"
 W=$(xdotool search --onlyvisible --name '^Hola$' | head -1)
 import -window "$W" "$WORK/shot.png" 2>/dev/null
@@ -67,6 +68,18 @@ xdotool key alt+c; sleep 1
 open_ Done --hold -e true; close_
 [ "$(wins)" = "$N" ]; ok $? "a command that ended: no question"
 
+# the settings: from the menu of the second button, one window for all, and a change shows in the terminal
+prefs() { xdotool search --onlyvisible --name '^Terminal settings$' 2>/dev/null | wc -l; }
+open_ Look sleep 30
+xdotool mousemove --window "$(named Look)" 200 200 click 3; sleep 0.8; xdotool key Up Return
+until_ eval '[ "$(prefs)" = 1 ]'; ok $? "the second button's menu opens the settings"
+xdotool windowfocus --sync "$(named Look)"; xdotool key ctrl+comma; sleep 0.8
+[ "$(prefs)" = 1 ]; ok $? "and Ctrl+comma, the same window"
+xdotool windowfocus --sync "$(named 'Terminal settings')"; xdotool key Escape
+until_ eval '[ "$(prefs)" = 0 ]'; ok $? "Escape closes it"
+[ -n "$(named Look)" ]; ok $? "and the terminal stays"
+PYTHONPATH=$PREFIX/share/lumen-wm python3 -B -W ignore "$(dirname "$0")/look_test.py" >"$WORK/look" 2>&1; ok $? "its look: kept, set and painted"
+grep -q '^OK' "$WORK/look" || cat "$WORK/look"
 ! grep -E 'Traceback|Error|CRITICAL' "$WORK/err"; ok $? "with nothing to complain about"
 echo "1..$n"
 [ "$fails" = 0 ]
