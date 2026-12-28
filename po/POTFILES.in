@@ -1,2 +1,3 @@
 # List of source files containing translatable strings.
 src/lumen-terminal.py.in
+src/lumen_terminal_prefs.py.in

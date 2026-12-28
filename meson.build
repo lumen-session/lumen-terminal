@@ -20,6 +20,10 @@ foreach t : ['lumen-terminal']
                  install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 endforeach
 
+foreach m : ['lumen_terminal_look', 'lumen_terminal_prefs']
+  configure_file(input: 'src' / m + '.py.in', output: m + '.py', configuration: conf, install_dir: pkgdatadir)
+endforeach
+
 install_data('data/lumen-terminal.desktop', install_dir: datadir / 'applications')
 
 if get_option('nls')

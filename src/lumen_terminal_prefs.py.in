@@ -1,0 +1,267 @@
+"""The settings of lumen-terminal: a window beside the terminal, where every change shows at once in all of them."""
+import gettext
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gtk, Pango
+
+import lumen_terminal_look as looks
+from lumen_busy import pressed
+
+_ = gettext.translation("@domain@", "@localedir@", fallback=True).gettext
+
+CSS = """
+window.terminal-prefs, .terminal-prefs stack, .terminal-prefs viewport { background: %(bg)s; color: %(fg)s; }
+.terminal-prefs label { color: %(fg)s; text-shadow: none; }
+.terminal-prefs .bar { background: alpha(%(fg)s,.04); border-bottom: 1px solid %(border)s; padding: 10px; }
+.terminal-prefs .card { background: alpha(%(fg)s,.05); border: 1px solid alpha(%(fg)s,.08); border-radius: 14px;
+  padding: 4px 14px; }
+.terminal-prefs .card separator { background: alpha(%(fg)s,.08); }
+.terminal-prefs .hint { opacity: .6; font-size: 90%%; }
+.terminal-prefs spinbutton { background: alpha(%(fg)s,.07); color: %(fg)s; border-color: alpha(%(fg)s,.12);
+  box-shadow: none; caret-color: %(fg)s; border-radius: 8px; min-height: 30px; }
+.terminal-prefs button { background: alpha(%(fg)s,.08); color: %(fg)s; border: 1px solid alpha(%(fg)s,.1);
+  border-radius: 8px; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; padding: 4px 10px; }
+.terminal-prefs button:hover { background: alpha(%(fg)s,.15); }
+.terminal-prefs button:focus { border-color: %(accent)s; }
+.terminal-prefs button:checked, .terminal-prefs button.chosen { background: %(accent)s; }
+.terminal-prefs button:checked label, .terminal-prefs button.chosen label { color: %(on)s; }
+.terminal-prefs switch { background: alpha(%(fg)s,.14); border: none; border-radius: 14px; box-shadow: none; }
+.terminal-prefs switch:checked { background: %(accent)s; }
+.terminal-prefs switch slider { background: #fff; border: none; border-radius: 12px; min-width: 22px; min-height: 22px;
+  margin: 2px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.terminal-prefs scale trough { background: alpha(%(fg)s,.14); border: none; border-radius: 3px; min-height: 5px; }
+.terminal-prefs scale highlight { background: %(accent)s; border: none; border-radius: 3px; }
+.terminal-prefs scale slider { background: #fff; border: none; border-radius: 9px; min-width: 16px; min-height: 16px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+"""
+
+
+def style_name(name):
+    return {"plain": _("Plain"), "subtitles": _("Subtitles"), "neon": _("Neon"), "night-city": _("Night City"),
+            "glitch": _("Glitch"), "crt": _("Old screen")}[name]
+
+
+class Prefs(Gtk.Window):
+    def __init__(self, app, parent):
+        super().__init__(title=_("Terminal settings"), icon_name="utilities-terminal", transient_for=parent,
+                         destroy_with_parent=False)
+        self.set_role("lumen-terminal-settings")
+        self.get_style_context().add_class("terminal-prefs")
+        self.set_default_size(560, 640)
+        self.app, self.look, self.filling, self.shown = app, app.look, False, []
+        css = Gtk.CssProvider()
+        css.load_from_data((CSS % app.colours + pressed(".terminal-prefs")).encode())
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), css, 900)
+        self.connect("destroy", lambda w: Gtk.StyleContext.remove_provider_for_screen(w.get_screen(), css))
+        self.connect("key-press-event", lambda w, e: e.keyval == Gdk.KEY_Escape and (w.close(), True)[1])
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
+        bar = Gtk.Box()
+        bar.get_style_context().add_class("bar")
+        bar.set_center_widget(Gtk.StackSwitcher(stack=self.stack))
+        box.add(bar)
+        box.add(self.stack)
+        self.add(box)
+        self._style_page()
+        self._text_page()
+        self._colour_page()
+        self._effects_page()
+        self.fill()
+        box.show_all()
+
+    # ---- the pieces
+
+    def page(self, name, title):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.add(page)
+        self.stack.add_titled(scroll, name, title)
+        return page
+
+    def card(self, page):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        card.get_style_context().add_class("card")
+        page.add(card)
+        return card
+
+    def row(self, card, text, widget, hint=None):
+        if card.get_children():
+            card.add(Gtk.Separator())
+        row = Gtk.Box(spacing=16, margin_top=8, margin_bottom=8)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        label = Gtk.Label(label=text, xalign=0, wrap=True)
+        words.add(label)
+        if hint:
+            h = Gtk.Label(label=hint, xalign=0, wrap=True, max_width_chars=44)
+            h.get_style_context().add_class("hint")
+            words.add(h)
+        row.pack_start(words, True, True, 0)
+        widget.set_valign(Gtk.Align.CENTER)
+        widget.get_accessible().set_name(text)
+        row.pack_end(widget, False, False, 0)
+        card.add(row)
+        return row
+
+    def keep(self, key, value):
+        if not self.filling:
+            self.look.update({key: value})
+            self.fill()
+
+    def bind(self, widget, key, signal, get, put):
+        """The widget shows what key is, and sets it."""
+        widget.set_name(key)
+        widget.connect(signal, lambda w, *a: self.keep(key, get(w)))
+        self.shown.append(lambda: put(widget, self.look[key]))
+        return widget
+
+    def switch(self, key):
+        return self.bind(Gtk.Switch(), key, "notify::active", Gtk.Switch.get_active, Gtk.Switch.set_active)
+
+    def slider(self, key, low=None):
+        first, last = looks.RANGES[key]
+        s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, first if low is None else low, last, 1)
+        s.set_size_request(210, -1)
+        s.set_value_pos(Gtk.PositionType.RIGHT)
+        s.set_digits(0)
+        return self.bind(s, key, "value-changed", lambda w: int(w.get_value()), lambda w, v: w.set_value(v))
+
+    def combo(self, key, options):
+        c = Gtk.ComboBoxText()
+        for value, text in options:
+            c.append(value or "-", text)
+        return self.bind(c, key, "changed", lambda w: "" if w.get_active_id() in (None, "-") else w.get_active_id(),
+                         lambda w, v: w.set_active_id(v or "-"))
+
+    def colour(self, key, now=None):
+        """A button that shows the colour; now() is the one in use while none is set."""
+        def get(w):
+            c = w.get_rgba()
+            return "#%02x%02x%02x" % tuple(round(v * 255) for v in (c.red, c.green, c.blue))
+        return self.bind(Gtk.ColorButton(), key, "color-set", get,
+                         lambda w, v: w.set_rgba(looks.rgba(v or now())))
+
+    # ---- the pages
+
+    def _style_page(self):
+        page = self.page("styles", _("Styles"))
+        hint = Gtk.Label(label=_("A whole look with one press; then change what you like in the other pages."),
+                         xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        page.add(hint)
+        grid = Gtk.Grid(row_spacing=10, column_spacing=10, column_homogeneous=True)
+        for i, name in enumerate(looks.STYLES):
+            b = Gtk.Button(label=style_name(name), name="style:" + name)
+            b.set_size_request(-1, 64)
+            b.connect("clicked", lambda b, n=name: (self.look.style(n), self.fill()))
+            grid.attach(b, i % 2, i // 2, 1, 1)
+        page.add(grid)
+        reset = Gtk.Button(label=_("Back to how it came"), name="reset", halign=Gtk.Align.START)
+        reset.connect("clicked", lambda b: (self.look.reset(), self.fill()))
+        page.add(reset)
+
+    def _text_page(self):
+        page = self.page("text", _("Text"))
+        card = self.card(page)
+        families = sorted({f.get_name() for f in self.get_pango_context().list_families() if f.is_monospace()},
+                          key=str.lower)
+        if self.look["font"] and self.look["font"] not in families:
+            families.insert(0, self.look["font"])
+        font = self.combo("font", [("", _("The system's"))] + [(f, f) for f in families])
+        cell = font.get_cells()[0]
+        cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+        cell.set_property("width-chars", 24)
+        self.row(card, _("Font"), font)
+        size = Gtk.SpinButton.new_with_range(5, looks.RANGES["size"][1], 1)
+        natural = self.look.font().get_size() // Pango.SCALE
+        self.bind(size, "size", "value-changed", Gtk.SpinButton.get_value_as_int, lambda w, v: w.set_value(v or natural))
+        self.row(card, _("Size"), size)
+        self.row(card, _("Bold letters"), self.switch("bold"), _("When a program asks for them"))
+        self.row(card, _("Height of the lines"), self.slider("line"), _("In percent"))
+        self.row(card, _("Width of the letters' cells"), self.slider("spacing"), _("In percent"))
+        self.row(card, _("Margin"), self.slider("padding"), _("In pixels, around the text"))
+        card = self.card(page)
+        self.row(card, _("Cursor"), self.combo("cursor", [
+            ("block", _("Block")), ("ibeam", _("Bar")), ("underline", _("Underline"))]))
+        self.row(card, _("Blinking"), self.combo("blink", [
+            ("system", _("As the system")), ("on", _("Yes")), ("off", _("No"))]))
+
+    def _colour_page(self):
+        page = self.page("colours", _("Colors"))
+        card = self.card(page)
+        scheme = self.combo("scheme", [("theme", _("Lumen's theme"))] + [(k, v[0]) for k, v in looks.SCHEMES.items()])
+        # another scheme comes with its own text and ground
+        scheme.connect("changed", lambda w: None if self.filling else (
+            self.look.update({"text": "", "ground": ""}), self.fill()))
+        self.row(card, _("Color theme"), scheme)
+        self.row(card, _("Text"), self.colour("text", lambda: self.look.colours(self.app.colours)[0]))
+        self.row(card, _("Background"), self.colour("ground", lambda: self.look.colours(self.app.colours)[1]))
+        card = self.card(page)
+        self.row(card, _("Opacity of its own"), self._own_opacity(),
+                 _("Off, it is the one of Lumen Settings"))
+        self.opacity = self.slider("opacity", 0)
+        self.row(card, _("Opacity"), self.opacity, _("In percent; the text stays solid"))
+        def follow():       # the one of Lumen Settings is shown too, though it is not set here
+            self.opacity.set_sensitive(self.look["opacity"] >= 0)
+            self.opacity.set_value(round(self.look.opacity(self.app.colours) * 100))
+        self.shown.append(follow)
+
+    def _own_opacity(self):
+        s = Gtk.Switch(name="own-opacity")
+
+        def flipped(w, _p):
+            if not self.filling:
+                now = round(self.look.opacity(self.app.colours) * 100)
+                self.keep("opacity", now if w.get_active() else -1)
+        s.connect("notify::active", flipped)
+        self.shown.append(lambda: s.set_active(self.look["opacity"] >= 0))
+        return s
+
+    def _effects_page(self):
+        page = self.page("effects", _("Effects"))
+        self.row(self.card(page), _("Shadow and outline of Lumen Settings"), self.switch("lumen"),
+                 _("Those of all of Lumen's texts, while neither is on here"))
+        for name, text, hint, rows in (
+            ("outline", _("Outline"), _("A line around the letters, as subtitles have"), (
+                (_("Color"), self.colour, "outline-color"), (_("Thickness"), self.slider, "outline-width"),
+                (_("Strength"), self.slider, "outline-strength"))),
+            ("shadow", _("Shadow"), None, (
+                (_("Color"), self.colour, "shadow-color"), (_("Distance"), self.slider, "shadow-distance"),
+                (_("Softness"), self.slider, "shadow-blur"), (_("Strength"), self.slider, "shadow-strength"))),
+            ("glow", _("Neon glow"), None, (
+                (_("In each letter's own color"), self.switch, "glow-own"), (_("Color"), self.colour, "glow-color"),
+                (_("Size"), self.slider, "glow-size"), (_("Strength"), self.slider, "glow-strength"))),
+            ("split", _("Color shift"), _("A copy of the letters to each side, as a bad signal"), (
+                (_("Left color"), self.colour, "split-left"), (_("Right color"), self.colour, "split-right"),
+                (_("Distance"), self.slider, "split-distance"), (_("Strength"), self.slider, "split-strength"))),
+            ("scan", _("Scan lines"), _("Dark lines across, as on a tube"), (
+                (_("Separation"), self.slider, "scan-size"), (_("Strength"), self.slider, "scan-strength"))),
+            ("beam", _("Moving beam"), _("A light that goes down the window; it draws all the time, so it uses more power"), (
+                (_("Color"), self.colour, "beam-color"), (_("Strength"), self.slider, "beam-strength"),
+                (_("Seconds it takes"), self.slider, "beam-seconds"))),
+            ("vignette", _("Dark corners"), None, ((_("Strength"), self.slider, "vignette-strength"),)),
+            ("frame", _("Lit frame"), None, (
+                (_("Color"), self.colour, "frame-color"), (_("Thickness"), self.slider, "frame-width"))),
+        ):
+            card = self.card(page)
+            self.row(card, text, self.switch(name), hint)
+            more = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            for label, make, key in rows:
+                self.row(more, label, make(key))
+            fold = Gtk.Revealer(name="more:" + name)
+            fold.add(more)
+            card.add(fold)
+            self.shown.append(lambda f=fold, n=name: f.set_reveal_child(self.look[n]))
+
+    def fill(self):
+        """Every widget as the look is now."""
+        if self.filling:
+            return
+        self.filling = True
+        try:
+            for show in self.shown:
+                show()
+        finally:
+            self.filling = False

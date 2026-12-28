@@ -52,3 +52,192 @@ msgstr "Cancelar"
 
 msgid "_Close"
 msgstr "_Cerrar"
+
+msgid "Settings…"
+msgstr "Ajustes…"
+
+msgid "Terminal settings"
+msgstr "Ajustes de la terminal"
+
+msgid "Plain"
+msgstr "Normal"
+
+msgid "Subtitles"
+msgstr "Subtítulos"
+
+msgid "Neon"
+msgstr "Neón"
+
+msgid "Night City"
+msgstr "Night City"
+
+msgid "Glitch"
+msgstr "Interferencia"
+
+msgid "Old screen"
+msgstr "Pantalla antigua"
+
+msgid "Styles"
+msgstr "Estilos"
+
+msgid "A whole look with one press; then change what you like in the other pages."
+msgstr "Un aspecto completo con un clic; después cambia lo que quieras en las otras páginas."
+
+msgid "Back to how it came"
+msgstr "Volver a los valores originales"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "The system's"
+msgstr "La del sistema"
+
+msgid "Font"
+msgstr "Fuente"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Bold letters"
+msgstr "Letras en negrita"
+
+msgid "When a program asks for them"
+msgstr "Cuando un programa las pide"
+
+msgid "Height of the lines"
+msgstr "Alto de las líneas"
+
+msgid "In percent"
+msgstr "En porcentaje"
+
+msgid "Width of the letters' cells"
+msgstr "Ancho de cada letra"
+
+msgid "Margin"
+msgstr "Margen"
+
+msgid "In pixels, around the text"
+msgstr "En píxeles, alrededor del texto"
+
+msgid "Cursor"
+msgstr "Cursor"
+
+msgid "Block"
+msgstr "Bloque"
+
+msgid "Bar"
+msgstr "Barra"
+
+msgid "Underline"
+msgstr "Subrayado"
+
+msgid "Blinking"
+msgstr "Parpadeo"
+
+msgid "As the system"
+msgstr "Como el sistema"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "Colors"
+msgstr "Colores"
+
+msgid "Lumen's theme"
+msgstr "El tema de Lumen"
+
+msgid "Color theme"
+msgstr "Tema de colores"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "Opacity of its own"
+msgstr "Opacidad propia"
+
+msgid "Off, it is the one of Lumen Settings"
+msgstr "Desactivada, usa la de Ajustes de Lumen"
+
+msgid "Opacity"
+msgstr "Opacidad"
+
+msgid "In percent; the text stays solid"
+msgstr "En porcentaje; el texto sigue sólido"
+
+msgid "Effects"
+msgstr "Efectos"
+
+msgid "Outline"
+msgstr "Trazo"
+
+msgid "A line around the letters, as subtitles have"
+msgstr "Un borde alrededor de las letras, como en los subtítulos"
+
+msgid "Color"
+msgstr "Color"
+
+msgid "Thickness"
+msgstr "Grosor"
+
+msgid "Strength"
+msgstr "Intensidad"
+
+msgid "Shadow"
+msgstr "Sombra"
+
+msgid "Distance"
+msgstr "Distancia"
+
+msgid "Softness"
+msgstr "Suavidad"
+
+msgid "Neon glow"
+msgstr "Brillo de neón"
+
+msgid "In each letter's own color"
+msgstr "Con el color de cada letra"
+
+msgid "Color shift"
+msgstr "Desfase de color"
+
+msgid "A copy of the letters to each side, as a bad signal"
+msgstr "Una copia de las letras a cada lado, como una mala señal"
+
+msgid "Left color"
+msgstr "Color izquierdo"
+
+msgid "Right color"
+msgstr "Color derecho"
+
+msgid "Scan lines"
+msgstr "Líneas de barrido"
+
+msgid "Dark lines across, as on a tube"
+msgstr "Líneas oscuras horizontales, como en un monitor de tubo"
+
+msgid "Separation"
+msgstr "Separación"
+
+msgid "Moving beam"
+msgstr "Haz en movimiento"
+
+msgid "A light that goes down the window; it draws all the time, so it uses more power"
+msgstr "Una luz que baja por la ventana; dibuja sin parar, así que gasta más"
+
+msgid "Seconds it takes"
+msgstr "Segundos que tarda"
+
+msgid "Dark corners"
+msgstr "Esquinas oscuras"
+
+msgid "Lit frame"
+msgstr "Marco luminoso"
+
+msgid "Shadow and outline of Lumen Settings"
+msgstr "Sombra y trazo de Ajustes de Lumen"
+
+msgid "Those of all of Lumen's texts, while neither is on here"
+msgstr "Los de todos los textos de Lumen, mientras aquí no actives ninguno"

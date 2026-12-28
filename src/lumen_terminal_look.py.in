@@ -1,0 +1,399 @@
+"""How lumen-terminal looks: what is kept of it (the channel "terminal" of Lumen's settings.json), the colour schemes,
+and the terminal that draws an outline, a shadow, a glow and the like around its letters.
+
+VTE draws none of that, so it is made to draw onto a surface of its own, without a ground: what is not see-through
+there are the letters, the cursor and the coloured cells, and the effects are painted from its shape."""
+import cairo
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("Vte", "2.91")
+from gi.repository import Gdk, GLib, Pango, Vte
+
+import lumen_store as store
+
+CHANNEL = "terminal"
+# what there is to set, and what it is until somebody does; "" and -1 are "as the rest of Lumen"
+DEFAULTS = {
+    "font": "", "size": 0, "line": 100, "spacing": 100, "bold": True, "padding": 0,
+    "cursor": "block", "blink": "system",
+    "scheme": "theme", "text": "", "ground": "", "opacity": -1,
+    "lumen": True,
+    "outline": False, "outline-color": "#000000", "outline-width": 2, "outline-strength": 100,
+    "shadow": False, "shadow-color": "#000000", "shadow-distance": 2, "shadow-blur": 3, "shadow-strength": 85,
+    "glow": False, "glow-own": True, "glow-color": "#00f0ff", "glow-size": 8, "glow-strength": 60,
+    "split": False, "split-left": "#ff003c", "split-right": "#00f0ff", "split-distance": 2, "split-strength": 70,
+    "scan": False, "scan-size": 3, "scan-strength": 25,
+    "beam": False, "beam-color": "#00f0ff", "beam-strength": 15, "beam-seconds": 6,
+    "vignette": False, "vignette-strength": 45,
+    "frame": False, "frame-color": "#00f0ff", "frame-width": 2,
+}
+RANGES = {"size": (0, 72), "line": (80, 200), "spacing": (80, 200), "padding": (0, 60), "opacity": (-1, 100),
+          "outline-width": (1, 5), "outline-strength": (0, 100), "shadow-distance": (0, 10), "shadow-blur": (0, 12),
+          "shadow-strength": (0, 100), "glow-size": (2, 30), "glow-strength": (0, 100), "split-distance": (1, 8),
+          "split-strength": (0, 100), "scan-size": (2, 8), "scan-strength": (0, 100), "beam-strength": (0, 60),
+          "beam-seconds": (2, 20), "vignette-strength": (0, 100), "frame-width": (1, 8)}
+CHOICES = {"cursor": ("block", "ibeam", "underline"), "blink": ("system", "on", "off")}
+EFFECTS = ("outline", "shadow", "glow", "split", "scan", "beam", "vignette", "frame")
+
+# the sixteen colours of "theme": dark ones, then bright ones
+PALETTE = ("#2e3436 #cc0000 #4e9a06 #c4a000 #3465a4 #75507b #06989a #d3d7cf "
+           "#555753 #ef2929 #8ae234 #fce94f #729fcf #ad7fa8 #34e2e2 #eeeeec").split()
+# name, text, ground, cursor, the sixteen
+SCHEMES = {
+    "night-city": ("Night City", "#fcee0a", "#0b0b12", "#00f0ff",
+                   "#1a1a24 #ff003c #39ff88 #fcee0a #0098ff #d300c5 #00f0ff #d8d8e0 "
+                   "#4a4a5e #ff4d6d #7dffb0 #fff66b #55b8ff #ff5cf4 #7df9ff #ffffff"),
+    "neon": ("Neon", "#e0f7ff", "#0a0a1f", "#ff2bd6",
+             "#16162e #ff2a6d #05ffa1 #fffb96 #01a6ff #b967ff #05d9e8 #d1f7ff "
+             "#4b4b7a #ff6b9a #6dffc8 #fffdc4 #5cc6ff #d6a3ff #6af0f8 #ffffff"),
+    "synthwave": ("Synthwave", "#f4eeff", "#241b2f", "#ff7edb",
+                  "#34294f #fe4450 #72f1b8 #fede5d #2ea8f0 #c792ea #36f9f6 #e8e2f5 "
+                  "#695d8c #ff7a83 #a3f7d1 #ffeb94 #74c7f7 #ff7edb #86fbf9 #ffffff"),
+    "matrix": ("Matrix", "#39ff14", "#020a04", "#b6ff9e",
+               "#0a1f0d #5ad13a #22c33a #9be564 #1f9d55 #4fbf7a #37d98c #b9f6ca "
+               "#2f5f38 #86f05f #39ff14 #c6ff8f #44d27f #7fe0a3 #6dffb8 #eaffea"),
+    "amber": ("Amber", "#ffb000", "#140c00", "#ffd27a",
+              "#2b1b00 #ff6a00 #d99a00 #ffb000 #b87400 #e08a2c #ffc34d #ffe0a3 "
+              "#6b4a10 #ff8f3d #f0b429 #ffc94d #d9953a #f2a65a #ffd98a #fff3d6"),
+    "ice": ("Black ice", "#cfe8ff", "#05101c", "#00e5ff",
+            "#0f2336 #ff5470 #4fe3c1 #ffd166 #3d9bff #9d8cff #00e5ff #d6ecff "
+            "#456280 #ff8298 #86f2d8 #ffe09a #7fbdff #c0b5ff #7af1ff #ffffff"),
+}
+NEUTRAL = {k: DEFAULTS[k] for k in DEFAULTS if k.split("-")[0] in EFFECTS}
+# a look with one press: the effects it does not name are off, and the letters' font stays
+STYLES = {
+    "plain": {},
+    "subtitles": {"outline": True, "outline-width": 2, "shadow": True, "shadow-distance": 2, "shadow-blur": 3},
+    "neon": {"scheme": "neon", "glow": True, "glow-size": 10, "glow-strength": 75, "outline": True,
+             "outline-width": 1, "outline-color": "#12001f", "outline-strength": 80},
+    "night-city": {"scheme": "night-city", "split": True, "split-distance": 2, "glow": True, "glow-size": 6,
+                   "glow-strength": 35, "scan": True, "scan-strength": 18, "frame": True, "frame-color": "#fcee0a"},
+    "glitch": {"scheme": "neon", "split": True, "split-distance": 4, "split-strength": 90, "scan": True,
+               "scan-size": 3, "scan-strength": 30},
+    "crt": {"scheme": "matrix", "glow": True, "glow-size": 9, "glow-strength": 65, "scan": True, "scan-size": 3,
+            "scan-strength": 40, "vignette": True, "vignette-strength": 60},
+}
+
+
+def rgba(text, alpha=1.0):
+    c = Gdk.RGBA()
+    c.parse(text)
+    c.alpha = alpha
+    return c
+
+
+def valid(key, value):
+    """The value as it can be used, or the default."""
+    default = DEFAULTS[key]
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else default
+    if isinstance(default, int):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        low, high = RANGES[key]
+        return max(low, min(high, int(value)))
+    if not isinstance(value, str):
+        return default
+    if key in CHOICES:
+        return value if value in CHOICES[key] else default
+    if key == "scheme":
+        return value if value in SCHEMES else default
+    if key == "font":
+        return value
+    return value if value == "" and default == "" or Gdk.RGBA().parse(value) else default
+
+
+class Look:
+    """What is set, by its name; changed() is called after each change, and the file is written a moment later."""
+
+    def __init__(self, changed):
+        kept = store.values(CHANNEL)
+        self.values = {k: valid(k, kept.get("/" + k, d)) for k, d in DEFAULTS.items()}
+        self.changed, self.unsaved, self.timer, self.lumen = changed, set(), 0, None
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+    def update(self, values):
+        new = {k: valid(k, v) for k, v in values.items()}
+        new = {k: v for k, v in new.items() if self.values[k] != v}
+        if not new:
+            return
+        self.values.update(new)
+        self.unsaved.update(new)
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(400, self._later)     # a slider being dragged is one change
+        self.changed()
+
+    def style(self, name):
+        self.update({**NEUTRAL, "scheme": "theme", "text": "", "ground": "", **STYLES[name]})
+
+    def reset(self):
+        self.update(DEFAULTS)
+
+    def _later(self):
+        self.timer = 0
+        self.save()
+        return False
+
+    def save(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        for key in sorted(self.unsaved):
+            v = self.values[key]
+            store.set(CHANNEL, "/" + key, "bool" if isinstance(v, bool) else "int" if isinstance(v, int) else "string", v)
+        self.unsaved.clear()
+
+    def colours(self, theme):
+        """(text, ground, cursor, what is under the cursor, the sixteen)"""
+        if self["scheme"] == "theme":
+            fg, bg, cursor, under, palette = theme["fg"], theme["bg"], theme["accent"], theme["on"], PALETTE
+        else:
+            _name, fg, bg, cursor, palette = SCHEMES[self["scheme"]]
+            under, palette = bg, palette.split()
+        return self["text"] or fg, self["ground"] or bg, cursor, under, palette
+
+    def opacity(self, theme):
+        return self["opacity"] / 100 if self["opacity"] >= 0 else float(theme["glass"])
+
+    def font(self, zoom=1.0):
+        desc = Pango.FontDescription(store.get("xsettings", "/Gtk/MonospaceFontName", "") or "Monospace 10")
+        if self["font"]:
+            size = desc.get_size()
+            desc = Pango.FontDescription()
+            desc.set_family(self["font"])
+            desc.set_size(size)
+        if self["size"]:
+            desc.set_size(self["size"] * Pango.SCALE)
+        desc.set_size(max(1, int(desc.get_size() * zoom)))
+        return desc
+
+    def drawn(self):
+        """What to draw: the values, with the outline and the shadow that Lumen Settings has for all texts where this has
+        none of its own. self.lumen is lumen_theme's letters()."""
+        values = dict(self.values)
+        if self["lumen"] and self.lumen and not self["outline"] and not self["shadow"]:
+            for name, e in self.lumen.items():
+                values[name] = e["on"]
+                values.update(("%s-%s" % (name, part), v) for part, v in e.items() if part != "on")
+        return values
+
+    def effects(self):
+        values = self.drawn()
+        return any(values[e] for e in EFFECTS)
+
+
+def _mask(like, width, height):
+    s = like.create_similar_image(cairo.FORMAT_A8, width, height)
+    s.set_device_scale(1, 1)
+    return s, cairo.Context(s)
+
+
+def grown(shape, width, height, by):
+    """The shape made thicker by so many pixels all around, as a mask. In steps of one, with the corners in every other
+    one, which is nearly round; whole pixels on eight bits, which is quick."""
+    for step in range(by):
+        s, c = _mask(shape, width, height)
+        c.set_operator(cairo.OPERATOR_ADD)      # as good as over for one mask on another, and much quicker
+        c.set_source_surface(shape, 0, 0)
+        c.paint()
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)) + (((-1, -1), (1, -1), (-1, 1), (1, 1)) if step % 2 else ()):
+            c.set_source_surface(shape, dx, dy)
+            c.paint()
+        shape = s
+    return shape
+
+
+def small(surface, width, height, by):
+    """The surface made that many times smaller, which stretched again is blurred; (it, its real scale)."""
+    w, h = width, height
+    if surface.get_format() != cairo.FORMAT_ARGB32:     # a mask is stretched slowly
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        cairo.Context(s).mask_surface(surface, 0, 0)
+        surface = s
+    while by > 1:       # by halves, or pixels between the ones looked at would be lost
+        nw, nh = max(1, (w + 1) // 2), max(1, (h + 1) // 2)
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, nw, nh)
+        c = cairo.Context(s)
+        c.set_operator(cairo.OPERATOR_SOURCE)
+        c.scale(.5, .5)
+        c.set_source_surface(surface, 0, 0)
+        c.get_source().set_filter(cairo.FILTER_BILINEAR)
+        c.paint()
+        surface, w, h, by = s, nw, nh, by / 2
+    return surface, width / w if w else 1
+
+
+class Letters(Vte.Terminal):
+    """A terminal whose letters have the effects of a Look."""
+
+    def __init__(self, look):
+        super().__init__()
+        self.look, self.ground, self.whole, self.beam, self.layers = look, rgba("#000000"), 0, 0, None
+        self.connect("contents-changed", lambda t: self.look.effects() and self.queue_draw())
+        self.connect("destroy", lambda t: self._still())
+
+    def restyle(self, ground):
+        self.ground = ground
+        self.set_clear_background(not self.look.effects())
+        self._still()
+        if self.look["beam"]:
+            self.beam = GLib.timeout_add(50, self._moved)
+        self.queue_draw()
+
+    def _still(self):
+        if self.beam:
+            GLib.source_remove(self.beam)
+        self.beam = 0
+
+    def _moved(self):
+        if self.get_mapped():
+            self.queue_draw()
+        return True
+
+    def _all(self):
+        self.whole = 0
+        self.queue_draw()
+        return False
+
+    def do_draw(self, cr):
+        self.drawn = self.look.drawn()
+        if not self.look.effects():
+            self.layers = None
+            return Vte.Terminal.do_draw(self, cr)
+        width, height = self.get_allocated_width(), self.get_allocated_height()
+        inside, clip = Gdk.cairo_get_clip_rectangle(cr)
+        if inside and (clip.width < width or clip.height < height) and not self.whole:
+            self.whole = GLib.idle_add(self._all)   # an effect reaches further than the letter that changed
+        scale = self.get_scale_factor()
+        w, h = width * scale, height * scale
+        text = self.layers
+        if text is None or (text.get_width(), text.get_height()) != (w, h):
+            text = self.layers = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        text.set_device_scale(scale, scale)
+        c = cairo.Context(text)
+        c.set_operator(cairo.OPERATOR_CLEAR)
+        c.paint()
+        c.set_operator(cairo.OPERATOR_OVER)
+        Vte.Terminal.do_draw(self, c)
+        text.flush()
+        text.set_device_scale(1, 1)     # from here on in real pixels
+
+        cr.save()
+        g = self.ground
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(g.red, g.green, g.blue, g.alpha)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.scale(1 / scale, 1 / scale)
+        self._under(cr, text, w, h, scale)
+        cr.set_source_surface(text, 0, 0)
+        cr.paint()
+        self._over(cr, w, h, scale)
+        cr.restore()
+        return False
+
+    def _ink(self, cr, name, strength):
+        c = rgba(self.drawn[name])
+        cr.set_source_rgba(c.red, c.green, c.blue, self.drawn[strength] / 100)
+
+    def _blurred(self, cr, surface, by, strength, ink=None, at=0):
+        """Paints a small() surface at its real size, moved; its shape in the ink's colour if there is one. It is coloured
+        while small: stretching what is ready to be painted is much quicker than stretching a mask."""
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, surface.get_width(), surface.get_height())
+        c = cairo.Context(s)
+        while strength > 0:     # more than whole is painted over again: thin letters blurred are faint
+            if ink:
+                colour = rgba(ink)
+                c.set_source_rgba(colour.red, colour.green, colour.blue, min(1, strength))
+                c.mask_surface(surface, 0, 0)
+            else:
+                c.set_source_surface(surface, 0, 0)
+                c.paint_with_alpha(min(1, strength))
+            strength -= 1
+        p = cairo.SurfacePattern(s)
+        p.set_filter(cairo.FILTER_BILINEAR)
+        p.set_matrix(cairo.Matrix(1 / by, 0, 0, 1 / by, -at / by, -at / by))
+        cr.set_source(p)
+        cr.paint()
+
+    def _under(self, cr, text, w, h, scale):
+        """What goes behind the letters."""
+        look = self.drawn
+        if look["outline"]:
+            shape, c = _mask(text, w, h)
+            c.set_source_surface(text, 0, 0)
+            c.paint()
+            outline = grown(shape, w, h, look["outline-width"] * scale)
+        if look["glow"]:
+            for part in (1, 2):     # wide, and nearer to the letters
+                s, by = small(text, w, h, max(2, look["glow-size"] * scale / part))
+                self._blurred(cr, s, by, look["glow-strength"] / 100 * 1.6, None if look["glow-own"] else look["glow-color"])
+        if look["shadow"]:
+            at = look["shadow-distance"] * scale
+            source = outline if look["outline"] else text
+            if look["shadow-blur"]:
+                s, by = small(source, w, h, look["shadow-blur"] * scale)
+                self._blurred(cr, s, by, look["shadow-strength"] / 100 * 2, look["shadow-color"], at)
+            else:
+                self._ink(cr, "shadow-color", "shadow-strength")
+                cr.mask_surface(source, at, at)
+        if look["split"]:
+            d = look["split-distance"] * scale
+            self._ink(cr, "split-left", "split-strength")
+            cr.mask_surface(text, -d, 0)
+            self._ink(cr, "split-right", "split-strength")
+            cr.mask_surface(text, d, 0)
+        if look["outline"]:
+            self._ink(cr, "outline-color", "outline-strength")
+            cr.mask_surface(outline, 0, 0)
+
+    def _over(self, cr, w, h, scale):
+        """What goes over everything."""
+        look = self.drawn
+        if look["scan"]:
+            size = look["scan-size"] * scale
+            line = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, size)
+            c = cairo.Context(line)
+            c.set_source_rgba(0, 0, 0, look["scan-strength"] / 100)
+            c.rectangle(0, 0, 1, max(1, size // 2))
+            c.fill()
+            p = cairo.SurfacePattern(line)
+            p.set_extend(cairo.EXTEND_REPEAT)
+            p.set_filter(cairo.FILTER_NEAREST)
+            cr.set_source(p)
+            cr.paint()
+        if look["beam"]:
+            tall = h / 4
+            y = (GLib.get_monotonic_time() / 1e6 / look["beam-seconds"] % 1) * (h + tall) - tall
+            c = rgba(look["beam-color"])
+            p = cairo.LinearGradient(0, y, 0, y + tall)
+            p.add_color_stop_rgba(0, c.red, c.green, c.blue, 0)
+            p.add_color_stop_rgba(1, c.red, c.green, c.blue, look["beam-strength"] / 100)
+            cr.set_source(p)
+            cr.rectangle(0, y, w, tall)
+            cr.fill()
+        if look["vignette"]:
+            tiny = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)      # a gradient of the whole size is slow
+            c = cairo.Context(tiny)
+            p = cairo.RadialGradient(32, 32, 19, 32, 32, 45)
+            p.add_color_stop_rgba(0, 0, 0, 0, 0)
+            p.add_color_stop_rgba(1, 0, 0, 0, look["vignette-strength"] / 100)
+            c.set_source(p)
+            c.paint()
+            p = cairo.SurfacePattern(tiny)
+            p.set_filter(cairo.FILTER_BILINEAR)
+            p.set_extend(cairo.EXTEND_PAD)
+            p.set_matrix(cairo.Matrix(64 / w, 0, 0, 64 / h, 0, 0))
+            cr.set_source(p)
+            cr.paint()
+        if look["frame"]:
+            c, size = rgba(look["frame-color"]), look["frame-width"] * scale
+            for grow, alpha in ((4, .12), (2.4, .2), (1, 1)):   # it glows inwards
+                cr.set_source_rgba(c.red, c.green, c.blue, alpha)
+                cr.set_line_width(size * grow)
+                cr.rectangle(size * grow / 2, size * grow / 2, w - size * grow, h - size * grow)
+                cr.stroke()
